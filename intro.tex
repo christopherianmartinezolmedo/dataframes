@@ -1,0 +1,36 @@
+\chapter{Introducción y preparación}
+
+\section{Objetivo}
+Resolver la práctica \textbf{DataFrames en Spark}: los 8 ejercicios prácticos, los 4 checkpoints y el proyecto de análisis de ventas con el archivo \texttt{pdi\_sales.csv}, y dejar Spark funcionando para poder mostrar su interfaz web.
+
+\section{Paso 1: Leer la práctica en Notion}
+Se buscó en Notion la página llamada \textbf{DataFrames} y se leyó completa. Contiene la teoría (RDD contra DataFrame, Catalyst, creación, filtros, agregaciones, ventanas, joins, SQL), los checkpoints, ocho ejercicios y el proyecto.
+
+\section{Paso 2: Descargar el dataset}
+Dentro de la carpeta del proyecto se creó la carpeta \texttt{DATOS} y se descargó el archivo:
+\begin{Verbatim}[fontsize=\footnotesize,frame=single]
+mkdir -p DATOS
+wget "https://raw.githubusercontent.com/josepgarcia/datos/main/pdi_sales.csv" -P ./DATOS
+\end{Verbatim}
+El archivo final tiene 841,148 líneas (840 mil ventas y la cabecera), separadas por punto y coma.
+
+\section{Paso 3: Crear el entorno con Docker}
+En la computadora no estaba instalado Java ni PySpark, así que se creó una imagen de Docker propia (archivo \texttt{Dockerfile}) con Python, Java, PySpark y Jupyter:
+\begin{Verbatim}[fontsize=\footnotesize,frame=single]
+FROM python:3.11-slim
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+    default-jre-headless procps && rm -rf /var/lib/apt/lists/*
+RUN pip install -q pyspark jupyterlab nbconvert ipykernel
+WORKDIR /work
+\end{Verbatim}
+Se construyó con \texttt{docker build -t dataframes-spark .}
+
+\section{Paso 4: Escribir y ejecutar el notebook}
+Se escribió el notebook \texttt{dataframes.ipynb} (generado con el script \texttt{generar\_notebook.py}) y se ejecutó completo dentro del contenedor:
+\begin{Verbatim}[fontsize=\footnotesize,frame=single]
+docker run --rm -v "$PWD":/work dataframes-spark \
+  jupyter nbconvert --to notebook --execute --inplace dataframes.ipynb
+\end{Verbatim}
+Todas las celdas corrieron sin errores. En lo que sigue se muestra cada celda con su salida real.
+
+\chapter{Ejercicios, checkpoints y proyecto}

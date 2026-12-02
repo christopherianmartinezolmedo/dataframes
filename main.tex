@@ -1,0 +1,645 @@
+\documentclass{report}
+\usepackage{float}
+\usepackage{graphicx}
+\usepackage[spanish]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[letterpaper, margin=2.5cm]{geometry}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{eso-pic}
+\usepackage{fvextra}
+
+% Colores de la UPQ
+\definecolor{UPQguinda}{HTML}{762335}
+\definecolor{UPQazul}{HTML}{1E254A}
+
+% Marco institucional (dos lineas alrededor de cada pagina)
+\AddToShipoutPictureBG{
+    \begin{tikzpicture}[remember picture, overlay]
+        \draw[UPQguinda, line width=6pt]
+            ([shift={(1.4cm,-1.4cm)}]current page.north west)
+            rectangle
+            ([shift={(-1.4cm,1.4cm)}]current page.south east);
+        \draw[UPQazul, line width=6pt]
+            ([shift={(1.55cm,-1.55cm)}]current page.north west)
+            rectangle
+            ([shift={(-1.55cm,1.55cm)}]current page.south east);
+    \end{tikzpicture}
+}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.8em}
+
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+{\Large Universidad Politécnica de Querétaro}\\
+\vspace{0.5cm}
+{\Large Ingenieria en Datos e Inteligencia Artificial}\\
+\vspace{1cm}
+\includegraphics[width=6cm]{UPQ-Logo.png}
+
+\vspace{1cm}
+{\huge \bfseries DataFrames}\\
+\vspace{1.5cm}
+
+{\Large Materia: \\Manejo masivo de datos}
+\vspace{1.5cm}
+
+{\Large Grupo: \\IDIA 222}\\
+\vspace{1.5cm}
+
+{\Large Integrantes:}\\
+
+{\Large Martínez Olmedo Christopher Ian}\\
+
+\vspace{1cm}
+{\Large Asesor:\\Javier Moya Moya}\\
+
+\vspace{2cm}
+{\Large Fecha: diciembre de 2026}
+\end{titlepage}
+
+
+\tableofcontents
+
+\newpage
+
+\chapter{Introducción y preparación}
+
+\section{Objetivo}
+Resolver la práctica \textbf{DataFrames en Spark}: los 8 ejercicios prácticos, los 4 checkpoints y el proyecto de análisis de ventas con el archivo \texttt{pdi\_sales.csv}, y dejar Spark funcionando para poder mostrar su interfaz web.
+
+\section{Paso 1: Leer la práctica en Notion}
+Se buscó en Notion la página llamada \textbf{DataFrames} y se leyó completa. Contiene la teoría (RDD contra DataFrame, Catalyst, creación, filtros, agregaciones, ventanas, joins, SQL), los checkpoints, ocho ejercicios y el proyecto.
+
+\section{Paso 2: Descargar el dataset}
+Dentro de la carpeta del proyecto se creó la carpeta \texttt{DATOS} y se descargó el archivo:
+\begin{Verbatim}[fontsize=\footnotesize,frame=single]
+mkdir -p DATOS
+wget "https://raw.githubusercontent.com/josepgarcia/datos/main/pdi_sales.csv" -P ./DATOS
+\end{Verbatim}
+El archivo final tiene 841,148 líneas (840 mil ventas y la cabecera), separadas por punto y coma.
+
+\section{Paso 3: Crear el entorno con Docker}
+En la computadora no estaba instalado Java ni PySpark, así que se creó una imagen de Docker propia (archivo \texttt{Dockerfile}) con Python, Java, PySpark y Jupyter:
+\begin{Verbatim}[fontsize=\footnotesize,frame=single]
+FROM python:3.11-slim
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+    default-jre-headless procps && rm -rf /var/lib/apt/lists/*
+RUN pip install -q pyspark jupyterlab nbconvert ipykernel
+WORKDIR /work
+\end{Verbatim}
+Se construyó con \texttt{docker build -t dataframes-spark .}
+
+\section{Paso 4: Escribir y ejecutar el notebook}
+Se escribió el notebook \texttt{dataframes.ipynb} (generado con el script \texttt{generar\_notebook.py}) y se ejecutó completo dentro del contenedor:
+\begin{Verbatim}[fontsize=\footnotesize,frame=single]
+docker run --rm -v "$PWD":/work dataframes-spark \
+  jupyter nbconvert --to notebook --execute --inplace dataframes.ipynb
+\end{Verbatim}
+Todas las celdas corrieron sin errores. En lo que sigue se muestra cada celda con su salida real.
+
+\chapter{Ejercicios, checkpoints y proyecto}
+
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+from pyspark.sql import SparkSession
+from pyspark.sql.functions import *
+from pyspark.sql.window import Window
+
+spark = (SparkSession.builder.master("local[4]").appName("DataFrames-Practica")
+         .config("spark.ui.enabled", "true").config("spark.ui.port", "4040")
+         .config("spark.sql.shuffle.partitions", "8")
+         .getOrCreate())
+spark.sparkContext.setLogLevel("ERROR")
+print("Spark", spark.version, "| UI:", spark.sparkContext.uiWebUrl)
+\end{Verbatim}
+
+\textbf{Salida:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+Spark 4.3.0 | UI: http://7c0683171343:4040
+\end{Verbatim}
+
+\section{Checkpoint 1: empleados}
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+emp = spark.createDataFrame([("Ana", 25000, "Venta"), ("Luis", 32000, "IT")], ["nombre", "salario", "departamento"])
+emp.select("nombre", (col("salario") * 1.10).alias("salario_futuro")).show()
+emp.filter((col("departamento") == "Venta") & (col("salario") < 30000)).show()
+\end{Verbatim}
+
+\textbf{Salida:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
++------+------------------+
+|nombre|    salario_futuro|
++------+------------------+
+|   Ana|27500.000000000004|
+|  Luis|           35200.0|
++------+------------------+
+
++------+-------+------------+
+|nombre|salario|departamento|
++------+-------+------------+
+|   Ana|  25000|       Venta|
++------+-------+------------+
+\end{Verbatim}
+
+\section{Ejercicio 1: Creación y exploración}
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+datos = [("Ana", 28, "Ventas", 35000), ("Juan", 35, "IT", 45000), ("María", 42, "IT", 55000),
+         ("Pedro", 31, "Ventas", 38000), ("Laura", 29, "Marketing", 40000)]
+df = spark.createDataFrame(datos, ["nombre", "edad", "departamento", "salario"])
+df.printSchema()
+df.show(3)
+print("Total empleados:", df.count())
+\end{Verbatim}
+
+\textbf{Salida:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+root
+ |-- nombre: string (nullable = true)
+ |-- edad: long (nullable = true)
+ |-- departamento: string (nullable = true)
+ |-- salario: long (nullable = true)
+
++------+----+------------+-------+
+|nombre|edad|departamento|salario|
++------+----+------------+-------+
+|   Ana|  28|      Ventas|  35000|
+|  Juan|  35|          IT|  45000|
+| María|  42|          IT|  55000|
++------+----+------------+-------+
+only showing top 3 rows
+Total empleados: 5
+\end{Verbatim}
+
+\section{Ejercicio 2: Filtrado}
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+print("1. IT con salario > 40000"); df.filter((col("departamento") == "IT") & (col("salario") > 40000)).show()
+print("2. Ventas o Marketing"); df.filter((col("departamento") == "Ventas") | (col("departamento") == "Marketing")).show()
+print("3. No son de IT"); df.filter(~(col("departamento") == "IT")).show()
+print("4. Entre 30 y 40 años"); df.filter((col("edad") >= 30) & (col("edad") <= 40)).show()
+\end{Verbatim}
+
+\textbf{Salida:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+1. IT con salario > 40000
++------+----+------------+-------+
+|nombre|edad|departamento|salario|
++------+----+------------+-------+
+|  Juan|  35|          IT|  45000|
+| María|  42|          IT|  55000|
++------+----+------------+-------+
+
+2. Ventas o Marketing
++------+----+------------+-------+
+|nombre|edad|departamento|salario|
++------+----+------------+-------+
+|   Ana|  28|      Ventas|  35000|
+| Pedro|  31|      Ventas|  38000|
+| Laura|  29|   Marketing|  40000|
++------+----+------------+-------+
+
+3. No son de IT
++------+----+------------+-------+
+|nombre|edad|departamento|salario|
++------+----+------------+-------+
+|   Ana|  28|      Ventas|  35000|
+| Pedro|  31|      Ventas|  38000|
+| Laura|  29|   Marketing|  40000|
++------+----+------------+-------+
+
+4. Entre 30 y 40 años
++------+----+------------+-------+
+|nombre|edad|departamento|salario|
++------+----+------------+-------+
+|  Juan|  35|          IT|  45000|
+| Pedro|  31|      Ventas|  38000|
++------+----+------------+-------+
+\end{Verbatim}
+
+\section{Ejercicio 3: Manipulación de columnas}
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+df3 = (df.withColumn("salario_en_5_años", col("salario") + (col("salario") * 0.05 * 5))
+         .withColumnRenamed("nombre", "empleado"))
+df3.show()
+\end{Verbatim}
+
+\textbf{Salida:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
++--------+----+------------+-------+-----------------+
+|empleado|edad|departamento|salario|salario_en_5_años|
++--------+----+------------+-------+-----------------+
+|     Ana|  28|      Ventas|  35000|          43750.0|
+|    Juan|  35|          IT|  45000|          56250.0|
+|   María|  42|          IT|  55000|          68750.0|
+|   Pedro|  31|      Ventas|  38000|          47500.0|
+|   Laura|  29|   Marketing|  40000|          50000.0|
++--------+----+------------+-------+-----------------+
+\end{Verbatim}
+
+\section{Ejercicio 4: Agregaciones}
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+print("1. Promedio por departamento")
+df.groupBy("departamento").agg(avg("salario").alias("salario_promedio")).show()
+print("2. Máximo y mínimo")
+df.groupBy("departamento").agg(max("salario").alias("maximo"), min("salario").alias("minimo")).show()
+print("3. Empleados por departamento")
+df.groupBy("departamento").count().show()
+print("4. Gasto total ordenado")
+df.groupBy("departamento").agg(sum("salario").alias("gasto_total")).orderBy(desc("gasto_total")).show()
+print("Checkpoint 2: salario medio y número de empleados")
+df.groupBy("departamento").agg(avg("salario").alias("salario_medio"), count("*").alias("empleados")).show()
+\end{Verbatim}
+
+\textbf{Salida:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+1. Promedio por departamento
++------------+----------------+
+|departamento|salario_promedio|
++------------+----------------+
+|      Ventas|         36500.0|
+|          IT|         50000.0|
+|   Marketing|         40000.0|
++------------+----------------+
+
+2. Máximo y mínimo
++------------+------+------+
+|departamento|maximo|minimo|
++------------+------+------+
+|      Ventas| 38000| 35000|
+|          IT| 55000| 45000|
+|   Marketing| 40000| 40000|
++------------+------+------+
+
+3. Empleados por departamento
++------------+-----+
+|departamento|count|
++------------+-----+
+|      Ventas|    2|
+|          IT|    2|
+|   Marketing|    1|
++------------+-----+
+
+4. Gasto total ordenado
++------------+-----------+
+|departamento|gasto_total|
++------------+-----------+
+|          IT|     100000|
+|      Ventas|      73000|
+|   Marketing|      40000|
++------------+-----------+
+
+Checkpoint 2: salario medio y número de empleados
++------------+-------------+---------+
+|departamento|salario_medio|empleados|
++------------+-------------+---------+
+|      Ventas|      36500.0|        2|
+|          IT|      50000.0|        2|
+|   Marketing|      40000.0|        1|
++------------+-------------+---------+
+\end{Verbatim}
+
+\section{Ejercicio 5: Window Functions}
+
+(Incluye el Checkpoint 3: ventana particionada por departamento.)
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+ventas = spark.createDataFrame([("Enero", "ProdA", 100), ("Enero", "ProdB", 150), ("Febrero", "ProdA", 120)],
+                               ["mes", "producto", "ventas"])
+w = Window.partitionBy("mes").orderBy(col("ventas").desc())
+ventas.withColumn("ranking", rank().over(w)).show()
+
+# Checkpoint 3: ranking de salario dentro de cada departamento
+w2 = Window.partitionBy("departamento").orderBy(col("salario").desc())
+df.withColumn("ranking_salario", rank().over(w2)).show()
+\end{Verbatim}
+
+\textbf{Salida:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
++-------+--------+------+-------+
+|    mes|producto|ventas|ranking|
++-------+--------+------+-------+
+|  Enero|   ProdB|   150|      1|
+|  Enero|   ProdA|   100|      2|
+|Febrero|   ProdA|   120|      1|
++-------+--------+------+-------+
+
++------+----+------------+-------+---------------+
+|nombre|edad|departamento|salario|ranking_salario|
++------+----+------------+-------+---------------+
+| María|  42|          IT|  55000|              1|
+|  Juan|  35|          IT|  45000|              2|
+| Laura|  29|   Marketing|  40000|              1|
+| Pedro|  31|      Ventas|  38000|              1|
+|   Ana|  28|      Ventas|  35000|              2|
++------+----+------------+-------+---------------+
+\end{Verbatim}
+
+\section{Ejercicio 6: Joins (Checkpoint 4: LEFT JOIN)}
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+personas = spark.createDataFrame([("Ana", 1), ("Luis", 2), ("Marta", 3)], ["Nombre", "DepID"])
+deps = spark.createDataFrame([(1, "IT"), (2, "HR")], ["DepID", "NombreDep"])
+personas.join(deps, "DepID", "left").show()
+print("Marta no tiene departamento en DF2, por eso NombreDep sale null.")
+\end{Verbatim}
+
+\textbf{Salida:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
++-----+------+---------+
+|DepID|Nombre|NombreDep|
++-----+------+---------+
+|    1|   Ana|       IT|
+|    2|  Luis|       HR|
+|    3| Marta|     NULL|
++-----+------+---------+
+
+Marta no tiene departamento en DF2, por eso NombreDep sale null.
+\end{Verbatim}
+
+\section{Ejercicio 7: SQL puro}
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+df.createOrReplaceTempView("empleados")
+spark.sql("SELECT * FROM empleados WHERE departamento = 'IT' AND salario > 40000").show()
+\end{Verbatim}
+
+\textbf{Salida:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
++------+----+------------+-------+
+|nombre|edad|departamento|salario|
++------+----+------------+-------+
+|  Juan|  35|          IT|  45000|
+| María|  42|          IT|  55000|
++------+----+------------+-------+
+\end{Verbatim}
+
+\section{Ejercicio 8: Funciones de string}
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+nombres = spark.createDataFrame([(" Juan ", "García"), ("Ana", " Pérez ")], ["nombre", "apellido"])
+(nombres.withColumn("nombre", trim("nombre")).withColumn("apellido", trim("apellido"))
+        .withColumn("Nombre_Completo", concat_ws(" ", "nombre", "apellido")).show())
+\end{Verbatim}
+
+\textbf{Salida:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
++------+--------+---------------+
+|nombre|apellido|Nombre_Completo|
++------+--------+---------------+
+|  Juan|  García|    Juan García|
+|   Ana|   Pérez|      Ana Pérez|
++------+--------+---------------+
+\end{Verbatim}
+
+\section{Proyecto: Análisis de ventas (pdi\_sales.csv)}
+
+\textbf{Paso 1.} Carga del CSV con separador \texttt{;}.
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+ventas_df = spark.read.csv("DATOS/pdi_sales.csv", header=True, inferSchema=True, sep=";")
+\end{Verbatim}
+
+\textbf{Paso 2.} Esquema y número de filas.
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+ventas_df.printSchema()
+print("Filas:", ventas_df.count())
+ventas_df.show(5)
+\end{Verbatim}
+
+\textbf{Salida:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+root
+ |-- ProductID: integer (nullable = true)
+ |-- Date: string (nullable = true)
+ |-- Zip: string (nullable = true)
+ |-- Units: integer (nullable = true)
+ |-- Revenue: double (nullable = true)
+ |-- Country: string (nullable = true)
+
+Filas: 841147
++---------+---------+---------------+-----+-------+-------+
+|ProductID|     Date|            Zip|Units|Revenue|Country|
++---------+---------+---------------+-----+-------+-------+
+|      725|1/15/1999|41540          |    1|  115.5|Germany|
+|      787| 6/6/2002|41540          |    1|  314.9|Germany|
+|      788| 6/6/2002|41540          |    1|  314.9|Germany|
+|      940|1/15/1999|22587          |    1|  687.7|Germany|
+|      396|1/15/1999|22587          |    1|  857.1|Germany|
++---------+---------+---------------+-----+-------+-------+
+only showing top 5 rows
+\end{Verbatim}
+
+\textbf{Paso 3.} Ingresos totales por país, de mayor a menor. (Se aplica \texttt{trim} a \texttt{Country} porque el CSV trae espacios sobrantes.)
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+ventas_df = ventas_df.withColumn("Country", trim(col("Country"))).withColumn("Zip", trim(col("Zip")))
+(ventas_df.groupBy("Country").agg(round(sum("Revenue"), 2).alias("ingresos_totales"))
+          .orderBy(desc("ingresos_totales")).show())
+\end{Verbatim}
+
+\textbf{Salida:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
++-------+----------------+
+|Country|ingresos_totales|
++-------+----------------+
+| France|   1.484901933E8|
+|Germany|   1.319305101E8|
+| Mexico|   1.036458026E8|
+| Canada|    3.41149309E7|
++-------+----------------+
+\end{Verbatim}
+
+\textbf{Paso 4.} Ventas de Alemania con más de 1 unidad.
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+alemania = ventas_df.filter((col("Country") == "Germany") & (col("Units") > 1))
+print("Filas:", alemania.count())
+alemania.show(10)
+\end{Verbatim}
+
+\textbf{Salida:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+Filas: 7426
++---------+---------+-----+-----+-------+-------+
+|ProductID|     Date|  Zip|Units|Revenue|Country|
++---------+---------+-----+-----+-------+-------+
+|      901|2/15/1999|13587|    2|  818.9|Germany|
+|      676|1/15/1999|21107|    2| 1603.9|Germany|
+|      604|4/10/2003|10243|    2|  989.6|Germany|
+|      491|3/15/1999|10319|    2| 1630.7|Germany|
+|      910|3/15/1999|10435|    2|  829.4|Germany|
+|      645|3/15/1999|10435|    2| 1493.1|Germany|
+|      862|4/10/2003|10435|    2|  608.9|Germany|
+|      499|2/15/1999|10435|    2| 1692.6|Germany|
+|      631|2/15/1999|40880|    2|  692.5|Germany|
+|      635| 6/3/2002|12627|    2| 1716.2|Germany|
++---------+---------+-----+-----+-------+-------+
+only showing top 10 rows
+\end{Verbatim}
+
+\textbf{Paso 5.} Código postal con más ventas (filas) en Alemania.
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+(ventas_df.filter(col("Country") == "Germany").groupBy("Zip").count()
+          .orderBy(desc("count")).show(5))
+\end{Verbatim}
+
+\textbf{Salida:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
++-----+-----+
+|  Zip|count|
++-----+-----+
+|50169| 2130|
+|52538| 2007|
+|40597| 1980|
+|20251| 1828|
+|22111| 1780|
++-----+-----+
+only showing top 5 rows
+\end{Verbatim}
+
+\textbf{Paso 6.} Clasificación de la venta: Alta si Revenue > 500, si no Normal.
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+clas = ventas_df.withColumn("Clasificacion", when(col("Revenue") > 500, "Alta").otherwise("Normal"))
+clas.select("ProductID", "Revenue", "Clasificacion").show(10)
+clas.groupBy("Clasificacion").count().show()
+\end{Verbatim}
+
+\textbf{Salida:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
++---------+-------+-------------+
+|ProductID|Revenue|Clasificacion|
++---------+-------+-------------+
+|      725|  115.5|       Normal|
+|      787|  314.9|       Normal|
+|      788|  314.9|       Normal|
+|      940|  687.7|         Alta|
+|      396|  857.1|         Alta|
+|      734|  330.7|       Normal|
+|      769|  257.2|       Normal|
+|      499|  846.3|         Alta|
+|     2254|   57.7|       Normal|
+|       31|  761.2|         Alta|
++---------+-------+-------------+
+only showing top 10 rows
++-------------+------+
+|Clasificacion| count|
++-------------+------+
+|       Normal|507530|
+|         Alta|333617|
++-------------+------+
+\end{Verbatim}
+
+\textbf{Paso 7 (bonus).} Media de ingresos por año (la fecha viene como texto \texttt{M/D/AAAA}).
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+(ventas_df.withColumn("Anio", year(to_date("Date", "M/d/yyyy")))
+          .groupBy("Anio").agg(round(avg("Revenue"), 2).alias("ingreso_medio"))
+          .orderBy("Anio").show(30))
+\end{Verbatim}
+
+\textbf{Salida:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
++----+-------------+
+|Anio|ingreso_medio|
++----+-------------+
+|1999|       420.59|
+|2000|       401.73|
+|2001|       399.33|
+|2002|        417.9|
+|2003|       423.92|
+|2004|       437.43|
+|2005|       457.53|
+|2006|       500.54|
+|2007|       514.12|
+|2008|       520.91|
+|2009|       579.83|
+|2010|       625.87|
+|2011|       652.38|
+|2012|       686.16|
+|2013|       712.75|
+|2014|       653.87|
+|2015|       628.77|
++----+-------------+
+\end{Verbatim}
+
+\section{Plan de ejecución (explain)}
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+ventas_df.filter(col("Country") == "Germany").select("ProductID", "Revenue").explain()
+\end{Verbatim}
+
+\textbf{Salida:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+== Physical Plan ==
+*(1) Project [ProductID#325, Revenue#329]
++- *(1) Filter (trim(Country#330, None) = Germany)
+   +- FileScan csv [ProductID#325,Revenue#329,Country#330] Batched: false, DataFilters: [(trim(Country#330, None) = Germany)], Format: CSV, Location: InMemoryFileIndex(1 paths)[file:/work/DATOS/pdi_sales.csv], PartitionFilters: [], PushedFilters: [], ReadSchema: struct<ProductID:int,Revenue:double,Country:string>
+\end{Verbatim}
+
+\section{Spark UI}
+
+El notebook deja la sesión abierta; la interfaz se consulta en http://localhost:4040 (pestañas Jobs, Stages, SQL).
+
+\textbf{Código:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+# NO se hace spark.stop() para que la UI siga disponible si se corre el notebook de forma interactiva.
+print(spark.sparkContext.uiWebUrl)
+\end{Verbatim}
+
+\textbf{Salida:}
+\begin{Verbatim}[fontsize=\footnotesize,breaklines=true,frame=single]
+http://7c0683171343:4040
+\end{Verbatim}
+
+\chapter{Spark UI y cómo revisarlo}
+
+Para poder mostrar la interfaz de Spark se creó el script \texttt{spark\_ui.py}, que ejecuta las consultas principales y deja la sesión abierta, y el script \texttt{levantar\_ui.sh} que lo lanza en un contenedor en segundo plano:
+\begin{Verbatim}[fontsize=\footnotesize,frame=single]
+./levantar_ui.sh
+\end{Verbatim}
+Después de unos 30 segundos se abre en el navegador \texttt{http://localhost:4040}. Pestañas útiles:
+\begin{itemize}
+\item \textbf{Jobs}: los trabajos ejecutados y cuánto tardó cada uno.
+\item \textbf{Stages}: las etapas de cada trabajo.
+\item \textbf{Storage}: el DataFrame guardado en caché (\texttt{cache()}).
+\item \textbf{SQL / DataFrame}: el plan de ejecución de cada consulta.
+\end{itemize}
+Para apagarlo: \texttt{docker rm -f dataframes-ui}.
+
+\chapter{Conclusiones}
+Los DataFrames permiten escribir análisis de datos de forma declarativa y legible, y Spark se encarga de optimizar la ejecución (Catalyst). En el plan mostrado con \texttt{explain()} se ve que Spark lee solo las columnas necesarias (\texttt{ProductID}, \texttt{Revenue}, \texttt{Country}) en lugar de todo el archivo. Un detalle importante del dataset fue que los campos de texto traían espacios sobrantes (\texttt{Zip} y \texttt{Country}), por lo que fue necesario aplicar \texttt{trim}.
+
+
+\end{document}

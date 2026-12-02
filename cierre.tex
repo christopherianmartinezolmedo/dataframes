@@ -1,0 +1,17 @@
+\chapter{Spark UI y cómo revisarlo}
+
+Para poder mostrar la interfaz de Spark se creó el script \texttt{spark\_ui.py}, que ejecuta las consultas principales y deja la sesión abierta, y el script \texttt{levantar\_ui.sh} que lo lanza en un contenedor en segundo plano:
+\begin{Verbatim}[fontsize=\footnotesize,frame=single]
+./levantar_ui.sh
+\end{Verbatim}
+Después de unos 30 segundos se abre en el navegador \texttt{http://localhost:4040}. Pestañas útiles:
+\begin{itemize}
+\item \textbf{Jobs}: los trabajos ejecutados y cuánto tardó cada uno.
+\item \textbf{Stages}: las etapas de cada trabajo.
+\item \textbf{Storage}: el DataFrame guardado en caché (\texttt{cache()}).
+\item \textbf{SQL / DataFrame}: el plan de ejecución de cada consulta.
+\end{itemize}
+Para apagarlo: \texttt{docker rm -f dataframes-ui}.
+
+\chapter{Conclusiones}
+Los DataFrames permiten escribir análisis de datos de forma declarativa y legible, y Spark se encarga de optimizar la ejecución (Catalyst). En el plan mostrado con \texttt{explain()} se ve que Spark lee solo las columnas necesarias (\texttt{ProductID}, \texttt{Revenue}, \texttt{Country}) en lugar de todo el archivo. Un detalle importante del dataset fue que los campos de texto traían espacios sobrantes (\texttt{Zip} y \texttt{Country}), por lo que fue necesario aplicar \texttt{trim}.
